@@ -34,7 +34,7 @@ import cv2
 import numpy as np
 import serial
 
-ESP_IP = "172.20.10.2"
+ESP_IP = "192.168.0.167"
 SERIAL_PORT = "COM7"
 TARGET_COLOR = "biru"
 STREAM_URL = f"http://{ESP_IP}/stream"
