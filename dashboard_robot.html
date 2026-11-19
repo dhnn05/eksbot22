@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kontrol Robot WASD + Kamera</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; background:#1a1a1a; color:#eee; margin:0; padding:24px; }
+  h2 { margin:0 0 20px; }
+  .layout { display:flex; flex-wrap:wrap; gap:24px; align-items:flex-start; }
+  .panel { background:#222; border:1px solid #333; border-radius:12px; padding:18px; }
+  .panel h3 { margin:0 0 12px; font-size:16px; font-weight:600; }
+  #camPanel { flex:1 1 480px; min-width:300px; }
+  #ctrlPanel { flex:0 0 auto; width:290px; }
+
+  button { font-size:15px; padding:10px 16px; border-radius:8px; border:none; background:#2d7dd2; color:white; cursor:pointer; }
+  button:hover:not(:disabled) { background:#3a8be0; }
+  button:disabled { background:#555; cursor:default; }
+  button.secondary { background:#444; }
+  button.secondary:hover:not(:disabled) { background:#555; }
+
+  input[type=text] { padding:10px; border-radius:8px; border:1px solid #444; background:#2a2a2a; color:#eee; font-size:14px; }
+  input[type=text]:focus-visible, button:focus-visible { outline:2px solid #6bb0ff; outline-offset:2px; }
+
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .row input { flex:1 1 220px; min-width:0; }
+
+  #camBox { position:relative; background:#000; border-radius:10px; overflow:hidden; aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; }
+  #camView { width:100%; height:100%; object-fit:contain; display:none; }
+  #camPlaceholder { color:#777; font-size:14px; padding:20px; text-align:center; }
+  #camStatus { margin-top:10px; font-size:14px; color:#aaa; min-height:20px; }
+
+  #status { margin:12px 0 18px; font-size:14px; color:#ccc; min-height:20px; }
+  .grid { display:grid; grid-template-columns:70px 70px 70px; grid-template-rows:70px 70px; gap:8px; justify-content:center; margin-top:10px; }
+  .key { display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:bold; border-radius:10px; background:#2a2a2a; border:2px solid #444; user-select:none; }
+  .key.active { background:#2d7dd2; border-color:#6bb0ff; }
+  #cmd-label { margin-top:20px; font-size:14px; color:#aaa; text-align:center; }
+  .hint { margin-top:14px; font-size:12px; color:#888; line-height:1.5; }
+</style>
+</head>
+<body>
+  <h2>Kontrol Robot - WASD + Kamera</h2>
+
+  <div class="layout">
+    <!-- ===== KAMERA ===== -->
+    <div class="panel" id="camPanel">
+      <h3>Kamera ESP32-CAM</h3>
+      <div class="row">
+        <input type="text" id="camUrl" value="http://172.20.10.2/stream" spellcheck="false" aria-label="URL stream kamera">
+        <button id="camBtn">Tampilkan kamera</button>
+        <button id="camStop" class="secondary" disabled>Hentikan</button>
+      </div>
+      <div id="camBox">
+        <div id="camPlaceholder">Kamera belum ditampilkan.<br>Isi URL stream lalu klik "Tampilkan kamera".</div>
+        <img id="camView" alt="Stream kamera robot">
+      </div>
+      <div id="camStatus"></div>
+      <div class="hint">
+        ESP32-CAM hanya melayani satu klien stream. Klik "Hentikan" (atau tutup tab ini) sebelum menjalankan script kalibrasi Python, dan sebaliknya.
+      </div>
+    </div>
+
+    <!-- ===== KONTROL ===== -->
+    <div class="panel" id="ctrlPanel">
+      <h3>Kontrol (ESP remote)</h3>
+      <button id="connectBtn">Hubungkan ke ESP32 Remote</button>
+      <div id="status">Belum terhubung</div>
+
+      <div class="grid">
+        <div></div><div class="key" id="k-w">W</div><div></div>
+        <div class="key" id="k-a">A</div><div class="key" id="k-s">S</div><div class="key" id="k-d">D</div>
+      </div>
+      <div id="cmd-label">Perintah terakhir: -</div>
+      <div class="hint">Tahan W/A/S/D untuk bergerak, lepas untuk berhenti. Gunakan Chrome atau Edge.</div>
+    </div>
+  </div>
+
+<script>
+/* =========================================================
+   KAMERA
+   ========================================================= */
+const camUrlEl = document.getElementById('camUrl');
+const camBtn = document.getElementById('camBtn');
+const camStop = document.getElementById('camStop');
+const camView = document.getElementById('camView');
+const camPlaceholder = document.getElementById('camPlaceholder');
+const camStatus = document.getElementById('camStatus');
+
+let camActive = false;
+let camRetryTimer = null;
+
+// Ingat URL terakhir yang dipakai
+try {
+  const saved = localStorage.getItem('camUrl');
+  if (saved) camUrlEl.value = saved;
+} catch (e) {}
+
+function normalizeUrl(raw) {
+  let u = raw.trim();
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'http://' + u;
+  // kalau user hanya isi IP/host tanpa path, tambahkan /stream
+  try {
+    const parsed = new URL(u);
+    if (parsed.pathname === '/' || parsed.pathname === '') {
+      parsed.pathname = '/stream';
+      u = parsed.toString();
+    }
+  } catch (e) {}
+  return u;
+}
+
+function startCamera() {
+  const url = normalizeUrl(camUrlEl.value);
+  if (!url) {
+    camStatus.textContent = 'Isi URL stream dulu.';
+    return;
+  }
+  camUrlEl.value = url;
+  try { localStorage.setItem('camUrl', url); } catch (e) {}
+
+  clearTimeout(camRetryTimer);
+  camActive = true;
+  camStatus.textContent = 'Menyambung ke kamera...';
+  camBtn.disabled = true;
+  camStop.disabled = false;
+
+  // Tambah parameter acak supaya browser tidak memakai cache
+  camView.src = url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
+}
+
+function stopCamera(message) {
+  camActive = false;
+  clearTimeout(camRetryTimer);
+  // Kosongkan src supaya koneksi stream benar-benar ditutup
+  camView.removeAttribute('src');
+  camView.style.display = 'none';
+  camPlaceholder.style.display = 'block';
+  camBtn.disabled = false;
+  camStop.disabled = true;
+  camStatus.textContent = message || 'Kamera dihentikan.';
+}
+
+camView.addEventListener('load', () => {
+  // Untuk stream MJPEG, event load terpanggil saat frame pertama datang
+  camView.style.display = 'block';
+  camPlaceholder.style.display = 'none';
+  camStatus.textContent = 'Kamera tersambung.';
+});
+
+camView.addEventListener('error', () => {
+  if (!camActive) return;
+  camView.style.display = 'none';
+  camPlaceholder.style.display = 'block';
+  camStatus.textContent = 'Gagal / putus dari kamera. Mencoba lagi dalam 2 detik... (cek IP, WiFi laptop, dan pastikan tidak ada klien stream lain)';
+  // coba sambung ulang otomatis
+  camRetryTimer = setTimeout(() => {
+    if (camActive) {
+      const url = normalizeUrl(camUrlEl.value);
+      camView.src = url + (url.includes('?') ? '&' : '?') + 't=' + Date.now();
+    }
+  }, 2000);
+});
+
+camBtn.addEventListener('click', startCamera);
+camStop.addEventListener('click', () => stopCamera());
+camUrlEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') startCamera();
+});
+window.addEventListener('beforeunload', () => { camView.removeAttribute('src'); });
+
+/* =========================================================
+   KONTROL WASD VIA SERIAL
+   ========================================================= */
+let port, writer;
+const pressedKeys = new Set();
+let currentCmd = null;
+let sendInterval = null;
+
+const statusEl = document.getElementById('status');
+const cmdLabel = document.getElementById('cmd-label');
+const connectBtn = document.getElementById('connectBtn');
+
+// Filter supaya popup hanya menampilkan chip USB-serial yang umum di board ESP32
+const usbFilters = [
+  { usbVendorId: 0x10C4 }, // CP2102/CP2104
+  { usbVendorId: 0x1A86 }, // CH340/CH9102
+  { usbVendorId: 0x0403 }, // FTDI
+  { usbVendorId: 0x303A }  // ESP32-S3 / C3 (USB bawaan)
+];
+
+connectBtn.addEventListener('click', () => connect(true));
+
+async function connect(showPicker) {
+  if (!('serial' in navigator)) {
+    statusEl.textContent = 'Browser tidak mendukung Web Serial. Pakai Chrome atau Edge.';
+    return;
+  }
+  if (writer) return; // sudah terhubung
+  try {
+    if (showPicker) {
+      try {
+        port = await navigator.serial.requestPort({ filters: usbFilters });
+      } catch (err) {
+        if (err.name === 'NotFoundError') return; // user menutup popup
+        throw err;
+      }
+    }
+    if (!port) return;
+    await port.open({ baudRate: 115200 });
+    writer = port.writable.getWriter();
+    statusEl.textContent = 'Terhubung! Tekan W/A/S/D di keyboard.';
+    connectBtn.disabled = true;
+  } catch (err) {
+    statusEl.textContent = 'Gagal konek: ' + err;
+  }
+}
+
+// Auto-connect ke port yang sudah pernah diizinkan (tanpa popup)
+window.addEventListener('load', async () => {
+  if (!('serial' in navigator)) return;
+  const grantedPorts = await navigator.serial.getPorts();
+  if (grantedPorts.length > 0) {
+    port = grantedPorts[0];
+    statusEl.textContent = 'Mencoba auto-connect ke port yang sudah diizinkan...';
+    connect(false);
+  }
+});
+
+async function sendChar(c) {
+  if (!writer) return;
+  try {
+    await writer.write(new TextEncoder().encode(c));
+    cmdLabel.textContent = 'Perintah terakhir: ' + c;
+  } catch (e) {
+    statusEl.textContent = 'Error kirim data: ' + e;
+  }
+}
+
+function commandForKeys() {
+  if (pressedKeys.has('w')) return 'W';
+  if (pressedKeys.has('s')) return 'S';
+  if (pressedKeys.has('a')) return 'A';
+  if (pressedKeys.has('d')) return 'D';
+  return null;
+}
+
+function updateKeyVisual() {
+  ['w','a','s','d'].forEach(k => {
+    document.getElementById('k-' + k).classList.toggle('active', pressedKeys.has(k));
+  });
+}
+
+function updateSending() {
+  const cmd = commandForKeys();
+  if (cmd !== currentCmd) {
+    currentCmd = cmd;
+    if (sendInterval) { clearInterval(sendInterval); sendInterval = null; }
+    if (cmd) {
+      sendChar(cmd);
+      sendInterval = setInterval(() => sendChar(cmd), 150); // kirim ulang tiap 150 ms selama ditekan
+    } else {
+      sendChar('X'); // stop begitu tidak ada tombol gerak yang ditekan
+    }
+  }
+}
+
+function isTyping(e) {
+  const t = e.target;
+  return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+}
+
+window.addEventListener('keydown', (e) => {
+  if (isTyping(e)) return; // jangan bergerak saat mengetik di kolom URL
+  const k = e.key.toLowerCase();
+  if (['w','a','s','d'].includes(k) && !pressedKeys.has(k)) {
+    pressedKeys.add(k);
+    updateKeyVisual();
+    updateSending();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  if (['w','a','s','d'].includes(k)) {
+    pressedKeys.delete(k);
+    updateKeyVisual();
+    updateSending();
+  }
+});
+
+// Kalau window / kolom input kehilangan fokus, hentikan robot demi keamanan
+function releaseAll() {
+  pressedKeys.clear();
+  updateKeyVisual();
+  updateSending();
+}
+window.addEventListener('blur', releaseAll);
+camUrlEl.addEventListener('focus', releaseAll);
+</script>
+</body>
+</html>
