@@ -22,7 +22,7 @@
 #include "lwip/sockets.h"
 #include "lwip/tcp.h"
 
-const char* ssid = "Archer";
+const char* ssid = "iPhone";
 const char* password = "1234567899";
 
 // QVGA = 320x240. Angka quality lebih kecil = detail/data lebih besar.

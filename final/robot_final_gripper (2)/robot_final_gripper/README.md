@@ -11,7 +11,7 @@ Gunakan paket board **Arduino-ESP32 3.x**. Unggah kedua sketch dari folder masin
 | robot_receiver | ESP32 di robot yang mengendalikan roda, lift, dan servo |
 | remote_sender | ESP32 transmitter yang terhubung USB ke laptop |
 
-Kedua sketch menggunakan protokol **FOLLOW_V2** dan kanal ESP-NOW **1**. Jika kedua ESP32 sudah memakai firmware FOLLOW_V2 dari paket sebelumnya, cukup ganti file Python. Jika board robot diganti, ambil alamat **Robot MAC** dari Serial Monitor receiver dan perbarui array robotMac di transmitter. ESP32-CAM menggunakan firmware stream yang sudah terpasang.
+Unggah kedua sketch dari paket ini untuk menggunakan **FOLLOW_V3** di kanal ESP-NOW **1**. Jika board robot diganti, ambil alamat **Robot MAC** dari Serial Monitor receiver dan perbarui array robotMac di transmitter. ESP32-CAM menggunakan firmware stream yang sudah terpasang.
 
 | Bagian pada ESP32 robot | GPIO |
 | --- | --- |
@@ -34,8 +34,20 @@ Jika alamat kamera berubah, tambahkan opsi misalnya **--url http://192.168.0.167
 1. Setelah menyala, pastikan lift berada di posisi ambil dan lengan menghadap depan. Tekan **B** pada jendela **Follow warna** untuk membuka rahang dan mengonfirmasi posisi. Tunggu **GRIPPER SIAP**.
 2. Jika posisi kamera atau gripper berubah, letakkan balok di posisi yang bisa dijepit dan tekan **G** saat robot diam untuk merekam ulang acuan. Gunakan **C** dan **P** untuk mengatur serta menyimpan batas HSV.
 3. Tekan **1** pada jendela **Follow warna** untuk mulai autonomous. Jika balok belum terlihat, robot berputar di tempat secara bertahap hingga 10 detik. Gunakan pencarian di area dengan ruang putar yang cukup. Setelah mendekat, robot berhenti dan mengecek posisi balok pada tiga frame baru sebelum menjepit. Setelah **PICKUP DONE**, tekan **1** lagi untuk balok berikutnya.
-4. Tekan **2** untuk beralih ke manual. Robot berhenti dan membatalkan pickup yang sedang berjalan. Gunakan **W/S** untuk maju/mundur dan **A/D** untuk putar kiri/kanan. Setiap input arah memberi pulsa 150 ms. Tekan **E** untuk menjalankan satu siklus pickup setelah kamu sejajarkan balok dengan gripper.
+4. Tekan **2** untuk beralih ke manual. Robot berhenti dan membatalkan pickup yang sedang berjalan. Di Windows, tahan **W/S** untuk maju/mundur dan **A/D** untuk putar kiri/kanan. Gabungkan **W/S** dengan **A/D** untuk belok melengkung. Kontrol tahan tombol di Windows aktif selama jendela **Follow warna** punya fokus. Di platform lain, status arah mengikuti pengulangan tombol dari OpenCV. Tekan **E** untuk menjalankan satu siklus pickup setelah kamu sejajarkan balok dengan gripper.
 5. **Space** atau **X** menghentikan roda dan membatalkan pickup. **Q** keluar. Jika pickup terhenti di tengah siklus, periksa dan kembalikan posisi lift serta lengan sebelum menekan **B** lagi.
+
+## PWM dan gripper manual
+
+Gunakan **[** untuk menurunkan dan **]** untuk menaikkan PWM maju dan putar masing-masing sebesar 10. Nilai aktif terlihat di preview dan berlaku di manual maupun autonomous. Atur nilai awal secara terpisah dengan **--speed** dan **--turn**.
+
+| Tombol di mode manual | Gerakan |
+| --- | --- |
+| I / K | Lift naik / turun satu pulsa 200 ms |
+| J / L | Jepit **G180** / buka **G90** |
+| U / O | Putar lengan ke depan **A0** / ke belakang **A180** |
+
+Roda berhenti sebelum komponen bergerak. Tekan **B** lagi setelah mengembalikan lift ke posisi ambil dan lengan ke depan. Pastikan lift memberi ruang sebelum memutar lengan.
 
 Untuk pemulihan manual, USB pada ESP32 robot menerima perintah seperti **STATUS**, **STOP**, **NAIK 300**, **TURUN 300**, **DEPAN**, dan **BUKA** pada **115200 baud**. Putar lengan saat lift berada cukup tinggi untuk memberi ruang gerak.
 

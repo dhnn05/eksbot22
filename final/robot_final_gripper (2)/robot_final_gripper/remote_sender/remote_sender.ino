@@ -31,7 +31,7 @@ void receiveStatus(const esp_now_recv_info_t* info,const uint8_t* data,int len) 
 void handleLine() {
   if(!strcmp(line,"HELLO")){
     transmit(DRIVE,0,0,0);
-    Serial.println("READY FOLLOW_V2");
+    Serial.println("READY FOLLOW_V3");
     return;
   }
   int left=0,right=0; char extra;
@@ -39,11 +39,13 @@ void handleLine() {
      left>=-255 && left<=255 && right>=-255 && right<=255){
     lastInput=millis();transmit(DRIVE,left,right,0);return;
   }
-  char key;
+  const char keys[]="BPIKJLUO";
+  const Action actions[]={PREPARE,PICKUP,LIFT_UP,LIFT_DOWN,GRIP_CLOSE,GRIP_OPEN,ARM_TO_FRONT,ARM_TO_BACK};
+  const char *key=strchr(keys,line[0]);
   unsigned long request=0;
-  if((line[0]=='B' || line[0]=='P') && line[1]==' ' && line[2]>='0' && line[2]<='9' &&
-     sscanf(line,"%c %lu %c",&key,&request,&extra)==2 && request>0 && request<=UINT32_MAX){
-    lastInput=millis();transmit(key=='B'?PREPARE:PICKUP,0,0,(uint32_t)request);return;
+  if(key && *key && line[1]==' ' && line[2]>='0' && line[2]<='9' &&
+     sscanf(line+2,"%lu %c",&request,&extra)==1 && request>0 && request<=UINT32_MAX){
+    lastInput=millis();transmit(actions[key-keys],0,0,(uint32_t)request);return;
   }
   transmit(DRIVE,0,0,0);
   Serial.println("ERR COMMAND");
@@ -61,7 +63,7 @@ void setup() {
   sessionId=esp_random();
   if(esp_now_register_recv_cb(receiveStatus)!=ESP_OK){Serial.println("ERR CALLBACK");return;}
   ready=true;transmit(DRIVE,0,0,0);
-  Serial.println("READY FOLLOW_V2");
+  Serial.println("READY FOLLOW_V3");
 }
 
 void loop() {

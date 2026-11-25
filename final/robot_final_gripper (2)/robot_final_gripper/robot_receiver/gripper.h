@@ -281,19 +281,25 @@ void update() {
   }
   updatePickup();
 }
-void pollSerial(bool allowManual) {
+bool pollSerial(bool allowManual) {
+  bool stopped=false;
   for(int budget=0;budget<32 && Serial.available();++budget){
     char c=Serial.read();
     if(c=='\r' || c=='\n'){
       if(overflow)Serial.println("ERR baris panjang.");
       else {
         input[used]=0;
-        if(allowManual || !strcmp(input,"STOP") || !strcmp(input,"STATUS"))command(input);
+        if(allowManual || !strcmp(input,"STOP") || !strcmp(input,"STATUS")){
+          command(input);
+          const char *word=input+strspn(input," \t");
+          if(!strcmp(word,"STOP") || !strcmp(word,"OFF"))stopped=true;
+        }
         else if(used)Serial.println("Gerakan remote aktif. Gunakan STOP sebelum pemulihan manual.");
       }
       used=0;overflow=false;
     } else if(!overflow){if(used<sizeof(input)-1)input[used++]=c;else overflow=true;}
   }
+  return stopped;
 }
 
 } // namespace gripper

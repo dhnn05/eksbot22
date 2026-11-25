@@ -23,11 +23,12 @@ bool ready=false;
 
 uint32_t activeSession=0, lastRequest=0, lastWheelMotion=0, lastStatusAt=0;
 Result result=NO_RESULT;
+Action activeAction=DRIVE;
 
 void onReceive(const esp_now_recv_info_t* info,const uint8_t* data,int len) {
   if(!info || len!=sizeof(Packet))return;
   Packet p;memcpy(&p,data,sizeof(p));
-  if(p.magic!=MAGIC || p.action>PICKUP ||
+  if(p.magic!=MAGIC || p.action>ARM_TO_BACK ||
      p.left < -MAX_PWM || p.left > MAX_PWM || p.right < -MAX_PWM || p.right > MAX_PWM)return;
   bool wheelsStopped=p.left==0 && p.right==0;
   if(p.action==DRIVE ? p.request!=0 : (!wheelsStopped || p.request==0))return;
@@ -55,6 +56,21 @@ void sendStatus(const uint8_t *mac) {
   }
   StatusPacket status={MAGIC,activeSession,lastRequest,(uint8_t)result,gripper::readyForPickup()};
   esp_now_send(mac,reinterpret_cast<const uint8_t*>(&status),sizeof(status));
+}
+bool startAction(Action action) {
+  if(gripper::active() || gripper::moving())return false;
+  switch(action){
+    case PREPARE:return gripper::confirmPickupPosition();
+    case PICKUP:return gripper::startPickup();
+    case LIFT_UP:gripper::liftTimed(1,200);return true;
+    case LIFT_DOWN:gripper::liftTimed(-1,200);return true;
+    case GRIP_CLOSE:gripper::preset(gripper::GRIP,true);return true;
+    case GRIP_OPEN:gripper::preset(gripper::GRIP,false);return true;
+    case ARM_TO_FRONT:gripper::preset(gripper::ARM,false);return true;
+    case ARM_TO_BACK:gripper::preset(gripper::ARM,true);return true;
+    case DRIVE:return false;
+  }
+  return false;
 }
 int previousLeft=0, previousRight=0;
 void wheel(int pwmPin,int a,int b,int value,int polarity,int &previous) {
@@ -86,7 +102,7 @@ void setup() {
   }
   if(esp_now_register_recv_cb(onReceive)!=ESP_OK) {Serial.println("ERR CALLBACK");return;}
   Serial.print("Robot MAC: ");Serial.println(WiFi.macAddress());
-  Serial.println("FOLLOW_V2 siap. Pastikan posisi ambil, lalu tekan B di Python.");
+  Serial.println("FOLLOW_V3 siap. Pastikan posisi ambil, lalu tekan B di Python.");
   ready=true;
 }
 void loop() {
@@ -98,9 +114,9 @@ void loop() {
   uint32_t now=millis();
   bool fresh=valid && now-stamp<=TIMEOUT_MS;
 
-  // STOP, kehilangan radio, dan pergantian sesi menghentikan pickup.
+  // STOP, kehilangan radio, dan pergantian sesi menghentikan aksi gripper.
   bool interrupted=result==RUNNING &&
-    (!fresh || p.session!=activeSession || p.action!=PICKUP || p.request!=lastRequest);
+    (!fresh || p.session!=activeSession || p.action!=activeAction || p.request!=lastRequest);
   if(interrupted){
     gripper::abortPickup();
     result=ABORTED;
@@ -115,18 +131,22 @@ void loop() {
   wheel(ENB,IN3,IN4,drive?p.right:0,RIGHT_POLARITY,previousRight);
   if(previousLeft || previousRight)lastWheelMotion=now;
 
-  gripper::pollSerial(!previousLeft && !previousRight && !gripper::active() &&
-    (!fresh || p.action==DRIVE));
-  if(result==RUNNING && !gripper::active())result=ABORTED; // STOP melalui USB robot.
-  gripper::update();
-  if(result==RUNNING && !gripper::active()){
-    result=gripper::readyForPickup()?DONE:ABORTED;
+  bool localStop=gripper::pollSerial(!previousLeft && !previousRight &&
+    result!=RUNNING && (!fresh || p.action==DRIVE));
+  if(localStop && fresh && p.action!=DRIVE){
+    lastRequest=p.request;
+    result=ABORTED;
   }
-  if(fresh && !interrupted && p.action!=DRIVE && p.request!=lastRequest && result!=RUNNING &&
+  gripper::update();
+  if(result==RUNNING && !gripper::active() && !gripper::moving()){
+    result=(activeAction==PICKUP || activeAction==PREPARE) &&
+      !gripper::readyForPickup()?ABORTED:DONE;
+  }
+  if(fresh && !interrupted && !localStop && p.action!=DRIVE && p.request!=lastRequest && result!=RUNNING &&
      now-lastWheelMotion>=WHEEL_SETTLE_MS){
     lastRequest=p.request;
-    if(p.action==PREPARE)result=gripper::confirmPickupPosition()?DONE:REJECTED;
-    else result=gripper::startPickup()?RUNNING:REJECTED;
+    activeAction=static_cast<Action>(p.action);
+    result=startAction(activeAction)?RUNNING:REJECTED;
   }
   if(valid && now-lastStatusAt>=STATUS_INTERVAL_MS){
     lastStatusAt=now;

@@ -6,7 +6,7 @@ Jalankan: py robot_bbox_fixed.py
 Atur ESP_IP, SERIAL_PORT, TARGET_COLOR di bawah atau gunakan --url/--port/--color.
 Preview tanpa motor: py robot_bbox_fixed.py --dry-run
 
-Memerlukan kedua firmware FOLLOW_V2 dari paket ini.
+Memerlukan kedua firmware FOLLOW_V3 dari paket ini.
 Python -> USB ESP32 transmitter -> ESP-NOW -> robot.
 Kamera memakai firmware stream terakhir. Tutup browser/preview lain.
 
@@ -15,10 +15,12 @@ G: saat pause, rekam balok di posisi pengambilan sebagai acuan berhenti.
 B: konfirmasi lift ada di bawah dan lengan menghadap depan, lalu buka gripper.
 1 / R: cari balok, dekati, dan ambil otomatis saat posisinya sesuai.
 2: mode manual. W/A/S/D: maju/putar kiri/mundur/putar kanan. E: ambil manual.
+[ / ]: turunkan/naikkan PWM maju dan putar. Tombol arah bisa ditahan/digabung.
+I/K: lift naik/turun. J/L: jepit/buka. U/O: lengan depan/belakang (mode manual).
 Space/X: stop roda dan batalkan pickup. Q: keluar.
 Kalibrasi dapat disimpan sebagai JSON lokal otomatis; file JSON tidak wajib
 untuk memulai. Angka HSV default harus disesuaikan dengan balok dan arena.
-Gunakan --test-motors untuk langsung membuka mode manual dengan pulsa WASD 150 ms.
+Gunakan --test-motors untuk langsung membuka mode manual.
 
 Belum ada navigasi pulang, encoder/PID atau deteksi batas/robot lain.
 Titik tengah bounding box menentukan arah. Luas bounding box menentukan
@@ -29,6 +31,7 @@ terdeteksi. Umur setelah frame diterima laptop bukan latency kamera total.
 import argparse
 import json
 import math
+import os
 import secrets
 import threading
 import time
@@ -38,7 +41,7 @@ import cv2
 import numpy as np
 import serial
 
-ESP_IP = "192.168.0.167"
+ESP_IP = "172.20.10.5"
 SERIAL_PORT = "COM7"
 TARGET_COLOR = "biru"
 STREAM_URL = f"http://{ESP_IP}/stream"
@@ -56,7 +59,13 @@ ALIGN_TIMEOUT = 2.0
 PICKUP_ALIGN_X = .08
 SEARCH_TIMEOUT = 10.0
 SEARCH_TURN_TIME = .30
-MANUAL_PULSE = .15
+KEY_REPEAT_WINDOW = .25
+WINDOW = 'Follow warna'
+COMPONENT_KEYS = {
+    ord('i'): ('I', 'Lift naik'), ord('k'): ('K', 'Lift turun'),
+    ord('j'): ('J', 'Jepit'), ord('l'): ('L', 'Buka'),
+    ord('u'): ('U', 'Lengan ke depan'), ord('o'): ('O', 'Lengan ke belakang'),
+}
 RUNNING, DONE, REJECTED, ABORTED = range(1, 5)
 
 def read_exact(response, size):
@@ -235,6 +244,50 @@ def bbox_geometry(target):
     return x+(w-1)/2, y+(h-1)/2, w*h
 
 
+class DirectionKeys:
+    def __init__(self):
+        self.keys = tuple(map(ord, 'wasd'))
+        self.until = {}
+        self.blocked = False
+        self.user32 = None
+        if os.name == 'nt':
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+            user32.FindWindowW.restype = ctypes.c_void_p
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+            user32.GetAsyncKeyState.restype = ctypes.c_short
+            self.user32 = user32
+
+    def feed(self, key, now):
+        if self.user32 is None and key in self.keys:
+            self.until[key] = now + KEY_REPEAT_WINDOW
+
+    def require_release(self):
+        self.blocked = True
+
+    def drive(self, now, speed, turn):
+        if self.user32 is not None:
+            window = self.user32.FindWindowW(None, WINDOW)
+            if not window or self.user32.GetForegroundWindow() != window:
+                self.require_release()
+                return 0, 0
+            pressed = [bool(self.user32.GetAsyncKeyState(key - 32) & 0x8000)
+                       for key in self.keys]
+        else:
+            pressed = [now < self.until.get(key, 0) for key in self.keys]
+        if self.blocked:
+            self.blocked = any(pressed)
+            return 0, 0
+        w, a, s, d = pressed
+        forward, rotate = w - s, d - a
+        if not forward:
+            return rotate * turn, -rotate * turn
+        slow = round(speed * .4)
+        return forward * (slow if rotate < 0 else speed), forward * (slow if rotate > 0 else speed)
+
+
 def decide(target, width, height, stop, speed, turn, stable):
     if target is None or stable < 3:
         return 0,0,"WAIT TARGET"
@@ -257,10 +310,10 @@ def open_remote(port):
         while time.monotonic()<deadline:
             link.write(b'HELLO\n')
             for _ in range(3):
-                if link.readline().strip()==b'READY FOLLOW_V2':
+                if link.readline().strip()==b'READY FOLLOW_V3':
                     link.write(b'M 0 0\n')
                     return link
-        raise RuntimeError('Transmitter tidak merespons FOLLOW_V2. Cek firmware dan COM.')
+        raise RuntimeError('Transmitter tidak merespons FOLLOW_V3. Upload sketch baru dan cek COM.')
     except Exception:
         link.close()
         raise
@@ -354,19 +407,18 @@ def main():
     CONFIG_FILE=args.config
     try:
         if not args.dry_run: link=RobotLink(open_remote(args.port))
-        cv2.namedWindow('Follow warna',cv2.WINDOW_NORMAL)
-        cv2.resizeWindow('Follow warna',800,600)
+        cv2.namedWindow(WINDOW,cv2.WINDOW_NORMAL)
+        cv2.resizeWindow(WINDOW,800,600)
         stream=LatestStream(args.url).start()
         frame=None;target=None;previous=None;stable=0;last_seq=-1
-        last_send=0.;last_frame_time=None;manual_until=0.;manual=(0,0)
+        last_send=0.;last_frame_time=None
         pending=None;request_due=0.;arrived_at=None;aligned_frames=0;search_started=None
         mode='MANUAL' if args.test_motors else 'PAUSE'
         message='B posisi ambil | 1 autonomous | 2 manual'
-        manual_controls={
-            ord('w'):(args.speed,args.speed), ord('s'):(-args.speed,-args.speed),
-            ord('a'):(-args.turn,args.turn), ord('d'):(args.turn,-args.turn),
-        }
+        keys=DirectionKeys()
+        speed,turn=args.speed,args.turn
         print('1=autonomous | 2=manual (W/A/S/D, E=ambil) | B=posisi ambil')
+        print('[ / ]=PWM turun/naik | I/K=lift | J/L=rahang | U/O=lengan')
         print('G=rekam acuan stop | R=sama dengan 1')
         print('C=kalibrasi | P=simpan HSV | SPACE/X=stop | Q=keluar')
         while True:
@@ -408,26 +460,37 @@ def main():
                     message='KAMERA TERPUTUS - tekan 1 untuk mulai lagi'
                     if link: link.send()
             left=right=0
+            manual=keys.drive(now,speed,turn) if mode=='MANUAL' and not calibrating else (0,0)
             error=link.poll(now) if link else None
             if error:
-                armed=False;manual_until=0;pending=None;arrived_at=None
+                armed=False;pending=None;arrived_at=None;keys.require_release()
                 message='REMOTE RESET/ERROR - periksa terminal';print(error)
                 link.send()
-            elif link and (armed or arrived_at is not None or pending or now<manual_until) and not link.online(now):
-                armed=False;manual_until=0;pending=None;arrived_at=None
+            elif link and (armed or arrived_at is not None or pending or any(manual)) and not link.online(now):
+                armed=False;pending=None;arrived_at=None;keys.require_release()
                 message='RADIO PUTUS - cek posisi gripper'
                 print(message);link.send()
             elif pending:
                 request_id,result,gripper_ready=link.feedback
-                if request_id==pending[1] and result==DONE and gripper_ready:
-                    message=('GRIPPER SIAP' if pending[0]=='B' else
-                             'PICKUP DONE - tekan 1 untuk balok berikutnya')
+                kind=pending[0]
+                if request_id==pending[1] and result==DONE:
+                    if kind in ('B','P') and not gripper_ready:
+                        message='GRIPPER BELUM SIAP - cek posisi lalu B'
+                    elif kind=='B':
+                        message='GRIPPER SIAP'
+                    elif kind=='P':
+                        message='PICKUP DONE - tekan 1 untuk balok berikutnya'
+                    else:
+                        message='GERAK GRIPPER SELESAI'
+                        if not gripper_ready: message+=' - cek posisi sebelum B'
+                    keys.require_release()
                     print(message);pending=None
                 elif (request_id==pending[1] and result in (REJECTED,ABORTED)) or now>=request_due:
                     pending=None;message='GRIPPER BERHENTI - cek posisi lalu B'
+                    keys.require_release()
                     print(message);link.send()
                 elif request_id==pending[1] and result==RUNNING:
-                    message='PICKUP BERJALAN - roda berhenti'
+                    message='PICKUP BERJALAN - roda berhenti' if kind=='P' else 'GRIPPER BERGERAK - roda berhenti'
             elif arrived_at is not None:
                 if now-arrived_at>=ALIGN_TIMEOUT:
                     arrived_at=None
@@ -462,16 +525,16 @@ def main():
                     else:
                         message='MENCARI KOTAK'
                         if elapsed%(SEARCH_TURN_TIME+WHEEL_SETTLE)<SEARCH_TURN_TIME:
-                            left,right=args.turn,-args.turn
+                            left,right=turn,-turn
                 else:
                     search_started=None
                     h,w=frame.shape[:2]
-                    left,right,message=decide(target,w,h,stop,args.speed,args.turn,stable)
+                    left,right,message=decide(target,w,h,stop,speed,turn,stable)
                     if message=='ARRIVED':
                         armed=False;arrived_at=now;aligned_frames=0
                         if link: link.send()
                         message='ARRIVED - roda berhenti, cek posisi balok'
-            elif mode=='MANUAL' and now<manual_until:
+            elif any(manual):
                 left,right=manual;message='MANUAL - arah roda'
             # Send from main vision loop only: a hung loop cannot renew commands.
             if now-last_send>=.05:
@@ -495,18 +558,23 @@ def main():
             label=('DRY ' if args.dry_run else '')+status+f' {args.color} L={left} R={right}'
             cv2.putText(view,label,(5,15),cv2.FONT_HERSHEY_SIMPLEX,.38,(255,255,255),1)
             cv2.putText(view,message,(5,33),cv2.FONT_HERSHEY_SIMPLEX,.32,(255,255,255),1)
-            cv2.imshow('Follow warna',view)
+            cv2.putText(view,f'PWM maju {speed} | putar {turn}  [ / ]',(5,50),
+                        cv2.FONT_HERSHEY_SIMPLEX,.36,(255,255,255),1)
+            cv2.imshow(WINDOW,view)
             if calibrating:
                 sample=frame if fresh and frame is not None else np.zeros((240,320,3),np.uint8)
                 preview,mask,res,_=process_frame(sample,limits)
                 cv2.imshow('Kalibrasi',preview);cv2.imshow('mask',mask);cv2.imshow('res',res)
             key=cv2.waitKey(5)&0xff
-            if key in (ord('q'),27) or cv2.getWindowProperty('Follow warna',cv2.WND_PROP_VISIBLE)<1: break
+            keys.feed(key,time.monotonic())
+            if key in (ord('q'),27) or cv2.getWindowProperty(WINDOW,cv2.WND_PROP_VISIBLE)<1: break
             if key in (32,ord('x')):
-                armed=False;manual_until=0;pending=None;arrived_at=None;message='BERHENTI'
+                armed=False;pending=None;arrived_at=None;message='BERHENTI'
+                keys.require_release()
                 if link: link.send()
             elif key==ord('2'):
-                armed=False;manual_until=0;pending=None;arrived_at=None
+                armed=False;pending=None;arrived_at=None
+                keys.require_release()
                 mode='MANUAL';message='MANUAL - W/A/S/D, E ambil'
                 if link: link.send()
             elif key in (ord('1'),ord('r')):
@@ -515,11 +583,12 @@ def main():
                     continue
                 if mode=='AUTO' and (armed or pending or arrived_at is not None):
                     continue
-                interrupted_pickup=pending is not None and pending[0]=='P'
-                mode='AUTO';manual_until=0;pending=None;arrived_at=None;search_started=None
+                interrupted_gripper=pending is not None
+                mode='AUTO';pending=None;arrived_at=None;search_started=None
+                keys.require_release()
                 if link: link.send()
-                if interrupted_pickup:
-                    message='PICKUP DIBATALKAN - cek posisi gripper lalu B'
+                if interrupted_gripper:
+                    message='GRIPPER DIBATALKAN - cek posisi lalu B'
                 elif calibrating:
                     message='Tutup kalibrasi dengan C sebelum mulai'
                 elif link and not link.online(now):
@@ -533,7 +602,7 @@ def main():
                 else:
                     armed=True;message='AUTO - cari kotak'
             elif key==ord('b'):
-                if pending or armed or calibrating or arrived_at is not None or now<manual_until:
+                if pending or armed or calibrating or arrived_at is not None or any(manual):
                     print('Hentikan gerakan sebelum konfirmasi posisi ambil.')
                 elif link and link.online(now):
                     pending=('B',link.new_request());request_due=now+8
@@ -542,9 +611,13 @@ def main():
                     message='DRY RUN - pratinjau tanpa robot'
                 else:
                     message='RADIO BELUM TERHUBUNG'
+            elif key in (ord('['),ord(']')) and not calibrating:
+                step=10 if key==ord(']') else -10
+                speed=max(1,min(255,speed+step));turn=max(1,min(255,turn+step))
+                print(f'PWM maju {speed} | putar {turn}')
             elif pending or arrived_at is not None:
                 continue
-            elif key==ord('g') and not armed and now>=manual_until:
+            elif key==ord('g') and not armed and not any(manual):
                 if fresh and target and stable>=3:
                     cx,cy,box_area=bbox_geometry(target)
                     stop={'color':args.color,'metric':'bbox_v1','aim_x':cx/frame.shape[1],
@@ -553,7 +626,8 @@ def main():
                     message='Posisi stop tersimpan';print(message,stop)
                 else: message='Perlu target stabil untuk G'
             elif key==ord('c'):
-                armed=False;manual_until=0
+                armed=False
+                keys.require_release()
                 if link: link.send()
                 calibrating=not calibrating
                 stable=0;previous=None
@@ -568,15 +642,19 @@ def main():
                     message='1 autonomous | 2 manual'
             elif key==ord('p') and calibrating:
                 save_thresholds(raw,args.color,limits)
-            elif mode=='MANUAL' and not calibrating and key in manual_controls:
-                if link and not link.online(now):
+            elif mode=='MANUAL' and not calibrating and key in COMPONENT_KEYS:
+                kind,description=COMPONENT_KEYS[key]
+                keys.require_release()
+                if args.dry_run:
+                    message=f'DRY RUN - {description}'
+                elif not link.online(now):
                     message='RADIO BELUM TERHUBUNG'
                 else:
-                    manual=manual_controls[key]
-                    manual_until=time.monotonic()+MANUAL_PULSE
-                    message='MANUAL - arah roda'
+                    link.send()
+                    pending=(kind,link.new_request());request_due=now+8
+                    message=description
             elif mode=='MANUAL' and not calibrating and key==ord('e'):
-                manual_until=0
+                keys.require_release()
                 if link: link.send()
                 if args.dry_run:
                     message='DRY RUN - pickup manual'
