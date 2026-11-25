@@ -1,0 +1,49 @@
+# Robot versi terintegrasi
+
+Program kamera menyediakan mode autonomous dan manual. Mode autonomous mencari balok sesuai warna pilihan, mendekatinya, lalu menjalankan satu siklus pickup.
+
+## Pasang firmware
+
+Gunakan paket board **Arduino-ESP32 3.x**. Unggah kedua sketch dari folder masing-masing agar berkas header ikut dikompilasi.
+
+| Folder | Unggah ke |
+| --- | --- |
+| robot_receiver | ESP32 di robot yang mengendalikan roda, lift, dan servo |
+| remote_sender | ESP32 transmitter yang terhubung USB ke laptop |
+
+Kedua sketch menggunakan protokol **FOLLOW_V2** dan kanal ESP-NOW **1**. Jika kedua ESP32 sudah memakai firmware FOLLOW_V2 dari paket sebelumnya, cukup ganti file Python. Jika board robot diganti, ambil alamat **Robot MAC** dari Serial Monitor receiver dan perbarui array robotMac di transmitter. ESP32-CAM menggunakan firmware stream yang sudah terpasang.
+
+| Bagian pada ESP32 robot | GPIO |
+| --- | --- |
+| Roda kiri ENA / IN1 / IN2 | 33 / 25 / 26 |
+| Roda kanan ENB / IN3 / IN4 | 12 / 27 / 14 |
+| Lift ENA / IN1 / IN2 | 15 / 2 / 5 |
+| Servo penjepit / servo putar | 16 / 17 |
+
+## Jalankan dari laptop
+
+Biarkan kedua berkas JSON berada satu folder dengan Python. Kalibrasi posisi berhenti bawaan berlaku untuk **biru**.
+
+~~~powershell
+py -m pip install opencv-python numpy pyserial
+py robot_bbox_fixed.py --port COM7 --color biru --speed 178 --turn 140
+~~~
+
+Jika alamat kamera berubah, tambahkan opsi misalnya **--url http://192.168.0.167/stream**. Gunakan **--dry-run** untuk melihat keputusan kamera tanpa menghubungkan motor melalui USB. Tutup Serial Monitor transmitter sebelum membuka COM7 dari Python.
+
+1. Setelah menyala, pastikan lift berada di posisi ambil dan lengan menghadap depan. Tekan **B** pada jendela **Follow warna** untuk membuka rahang dan mengonfirmasi posisi. Tunggu **GRIPPER SIAP**.
+2. Jika posisi kamera atau gripper berubah, letakkan balok di posisi yang bisa dijepit dan tekan **G** saat robot diam untuk merekam ulang acuan. Gunakan **C** dan **P** untuk mengatur serta menyimpan batas HSV.
+3. Tekan **1** pada jendela **Follow warna** untuk mulai autonomous. Jika balok belum terlihat, robot berputar di tempat secara bertahap hingga 10 detik. Gunakan pencarian di area dengan ruang putar yang cukup. Setelah mendekat, robot berhenti dan mengecek posisi balok pada tiga frame baru sebelum menjepit. Setelah **PICKUP DONE**, tekan **1** lagi untuk balok berikutnya.
+4. Tekan **2** untuk beralih ke manual. Robot berhenti dan membatalkan pickup yang sedang berjalan. Gunakan **W/S** untuk maju/mundur dan **A/D** untuk putar kiri/kanan. Setiap input arah memberi pulsa 150 ms. Tekan **E** untuk menjalankan satu siklus pickup setelah kamu sejajarkan balok dengan gripper.
+5. **Space** atau **X** menghentikan roda dan membatalkan pickup. **Q** keluar. Jika pickup terhenti di tengah siklus, periksa dan kembalikan posisi lift serta lengan sebelum menekan **B** lagi.
+
+Untuk pemulihan manual, USB pada ESP32 robot menerima perintah seperti **STATUS**, **STOP**, **NAIK 300**, **TURUN 300**, **DEPAN**, dan **BUKA** pada **115200 baud**. Putar lengan saat lift berada cukup tinggi untuk memberi ruang gerak.
+
+## Urutan pickup
+
+1. Jepit dengan **G180**.
+2. Angkat **3,75 detik** dan putar lengan ke belakang dengan **A180**.
+3. Lepas dari posisi atas dengan **G90**. Lift tetap diam selama pelepasan.
+4. Putar lengan ke depan dengan **A0**, pastikan rahang terbuka dengan **G90**, lalu turun **3,75 detik**.
+
+Status **PICKUP DONE** berarti urutan motor selesai berdasarkan timer. Keberhasilan balok masuk storage perlu diperiksa saat uji fisik.
