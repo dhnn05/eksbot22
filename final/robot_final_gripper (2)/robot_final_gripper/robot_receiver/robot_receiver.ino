@@ -13,7 +13,7 @@
 const uint8_t CHANNEL=1;
 // Original W used IN1/IN3 LOW and IN2/IN4 HIGH. Keep that polarity.
 // Change ONLY the affected sign if a physical wheel runs backward.
-const int LEFT_POLARITY=-1, RIGHT_POLARITY=-1;
+const int LEFT_POLARITY=1, RIGHT_POLARITY=-1;
 const int MAX_PWM=255;
 const uint32_t TIMEOUT_MS=300, WHEEL_SETTLE_MS=250, STATUS_INTERVAL_MS=100;
 portMUX_TYPE guard=portMUX_INITIALIZER_UNLOCKED;

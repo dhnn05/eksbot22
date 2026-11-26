@@ -6,7 +6,7 @@ Jalankan: py robot_bbox_fixed.py
 Atur ESP_IP, SERIAL_PORT, TARGET_COLOR di bawah atau gunakan --url/--port/--color.
 Preview tanpa motor: py robot_bbox_fixed.py --dry-run
 
-Memerlukan kedua firmware FOLLOW_V3 dari paket ini.
+Memerlukan kedua firmware FOLLOW_V4 dari paket ini.
 Python -> USB ESP32 transmitter -> ESP-NOW -> robot.
 Kamera memakai firmware stream terakhir. Tutup browser/preview lain.
 
@@ -16,15 +16,16 @@ B: konfirmasi lift ada di bawah dan lengan menghadap depan, lalu buka gripper.
 1 / R: cari balok, dekati, dan ambil otomatis saat posisinya sesuai.
 2: mode manual. W/A/S/D: maju/putar kiri/mundur/putar kanan. E: ambil manual.
 [ / ]: turunkan/naikkan PWM maju dan putar. Tombol arah bisa ditahan/digabung.
-I/K: lift naik/turun. J/L: jepit/buka. U/O: lengan depan/belakang (mode manual).
+Tahan I/K untuk naik/turun lift (lepas untuk berhenti). J/L: jepit/buka.
+U/O: lengan depan/belakang (mode manual).
 Space/X: stop roda dan batalkan pickup. Q: keluar.
 Kalibrasi dapat disimpan sebagai JSON lokal otomatis; file JSON tidak wajib
 untuk memulai. Angka HSV default harus disesuaikan dengan balok dan arena.
 Gunakan --test-motors untuk langsung membuka mode manual.
 
 Belum ada navigasi pulang, encoder/PID atau deteksi batas/robot lain.
-Titik tengah bounding box menentukan arah. Luas bounding box menentukan
-perlambatan dan berhenti. Tekan 1 lagi untuk balok berikutnya.
+Titik tengah bounding box menentukan arah. Pickup otomatis memakai posisi
+horizontal, tepi bawah bounding box, dan luas relatif. Tekan 1 lagi untuk balok berikutnya.
 Ukuran tampak hanya acuan berhenti, bukan jarak pasti. Home sewarna dapat
 terdeteksi. Umur setelah frame diterima laptop bukan latency kamera total.
 """
@@ -41,7 +42,7 @@ import cv2
 import numpy as np
 import serial
 
-ESP_IP = "172.20.10.5"
+ESP_IP = "192.168.0.167"
 SERIAL_PORT = "COM7"
 TARGET_COLOR = "biru"
 STREAM_URL = f"http://{ESP_IP}/stream"
@@ -56,13 +57,16 @@ SLIDERS = ["H min", "H max", "S min", "S max", "V min", "V max"]
 RADIO_TIMEOUT = .8
 WHEEL_SETTLE = .30
 ALIGN_TIMEOUT = 2.0
+PICKUP_ADVANCE_SECONDS = .50
+NEAR_SPEED_FACTOR = .65
 PICKUP_ALIGN_X = .08
+PICKUP_ALIGN_Y = .06
+STOP_METRIC = 'bbox_v2'
 SEARCH_TIMEOUT = 10.0
 SEARCH_TURN_TIME = .30
 KEY_REPEAT_WINDOW = .25
 WINDOW = 'Follow warna'
 COMPONENT_KEYS = {
-    ord('i'): ('I', 'Lift naik'), ord('k'): ('K', 'Lift turun'),
     ord('j'): ('J', 'Jepit'), ord('l'): ('L', 'Buka'),
     ord('u'): ('U', 'Lengan ke depan'), ord('o'): ('O', 'Lengan ke belakang'),
 }
@@ -244,9 +248,21 @@ def bbox_geometry(target):
     return x+(w-1)/2, y+(h-1)/2, w*h
 
 
-class DirectionKeys:
+def pickup_metrics(target, width, height, stop):
+    cx,_,area=bbox_geometry(target)
+    _,y,_,h=target['bbox']
+    return cx/width-stop['aim_x'], (y+h)/height-stop['aim_bottom'], area/(width*height)
+
+
+def in_pickup_zone(metrics, stop):
+    error_x,error_y,area=metrics
+    return (abs(error_x)<=PICKUP_ALIGN_X and abs(error_y)<=PICKUP_ALIGN_Y
+            and area>=stop['area_fraction'])
+
+
+class ManualKeys:
     def __init__(self):
-        self.keys = tuple(map(ord, 'wasd'))
+        self.keys = tuple(map(ord, 'wasdik'))
         self.until = {}
         self.blocked = False
         self.user32 = None
@@ -267,37 +283,44 @@ class DirectionKeys:
     def require_release(self):
         self.blocked = True
 
-    def drive(self, now, speed, turn):
+    def motion(self, now, speed, turn):
         if self.user32 is not None:
             window = self.user32.FindWindowW(None, WINDOW)
             if not window or self.user32.GetForegroundWindow() != window:
                 self.require_release()
-                return 0, 0
+                return (0, 0), None
             pressed = [bool(self.user32.GetAsyncKeyState(key - 32) & 0x8000)
                        for key in self.keys]
         else:
             pressed = [now < self.until.get(key, 0) for key in self.keys]
         if self.blocked:
             self.blocked = any(pressed)
-            return 0, 0
-        w, a, s, d = pressed
+            return (0, 0), None
+        w, a, s, d, up, down = pressed
+        if up or down:
+            lift = None if up and down else ('I' if up else 'K')
+            return (0, 0), lift
         forward, rotate = w - s, d - a
         if not forward:
-            return rotate * turn, -rotate * turn
+            return (rotate * turn, -rotate * turn), None
         slow = round(speed * .4)
-        return forward * (slow if rotate < 0 else speed), forward * (slow if rotate > 0 else speed)
+        wheels = forward * (slow if rotate < 0 else speed), forward * (slow if rotate > 0 else speed)
+        return wheels, None
 
 
 def decide(target, width, height, stop, speed, turn, stable):
     if target is None or stable < 3:
         return 0,0,"WAIT TARGET"
-    cx,cy,box_area=bbox_geometry(target)
-    if box_area/(width*height) >= stop['area_fraction']:
+    metrics=pickup_metrics(target,width,height,stop)
+    error,error_y,area=metrics
+    if in_pickup_zone(metrics,stop):
         return 0,0,"ARRIVED"
-    error=cx/width-stop['aim_x']
-    if abs(error) > .16:
+    if error_y>PICKUP_ALIGN_Y:
+        return 0,0,"OVERSHOT"
+    close=error_y>=-PICKUP_ALIGN_Y or area>=stop['area_fraction']
+    if abs(error)>(PICKUP_ALIGN_X if close else .16):
         return (turn,-turn,"TURN RIGHT") if error>0 else (-turn,turn,"TURN LEFT")
-    base=round(speed*(.65 if box_area/(width*height) > stop['area_fraction']*.5 else 1))
+    base=max(1,round(speed*(NEAR_SPEED_FACTOR if close or area>stop['area_fraction']*.5 else 1)))
     correction=round(error*speed*2.5) if abs(error)>.025 else 0
     return max(0,min(255,base+correction)),max(0,min(255,base-correction)),"APPROACH"
 
@@ -310,10 +333,10 @@ def open_remote(port):
         while time.monotonic()<deadline:
             link.write(b'HELLO\n')
             for _ in range(3):
-                if link.readline().strip()==b'READY FOLLOW_V3':
+                if link.readline().strip()==b'READY FOLLOW_V4':
                     link.write(b'M 0 0\n')
                     return link
-        raise RuntimeError('Transmitter tidak merespons FOLLOW_V3. Upload sketch baru dan cek COM.')
+        raise RuntimeError('Transmitter tidak merespons FOLLOW_V4. Upload sketch baru dan cek COM.')
     except Exception:
         link.close()
         raise
@@ -367,12 +390,13 @@ def load_stop(path,color):
     if not path.exists(): return None
     data=json.loads(path.read_text())
     if data.get('color') != color: return None
-    if data.get('metric') != 'bbox_v1':
-        print('Acuan lama memakai kontur. Tekan G untuk kalibrasi bounding box ulang.')
+    if data.get('metric') != STOP_METRIC:
+        print('Acuan lama belum menyimpan posisi vertikal. Rekam ulang posisi jepit dengan G.')
         return None
-    if not all(isinstance(data.get(k),(int,float)) and math.isfinite(data[k]) for k in ('aim_x','area_fraction')):
+    if not all(type(data.get(k)) in (int,float) and math.isfinite(data[k])
+               for k in ('aim_x','aim_bottom','area_fraction')):
         raise ValueError('Kalibrasi berhenti tidak valid')
-    if not (0<=data['aim_x']<=1 and 0<data['area_fraction']<1):
+    if not (0<=data['aim_x']<=1 and 0<data['aim_bottom']<=1 and 0<data['area_fraction']<1):
         raise ValueError('Kalibrasi berhenti di luar rentang')
     return data
 
@@ -413,12 +437,13 @@ def main():
         frame=None;target=None;previous=None;stable=0;last_seq=-1
         last_send=0.;last_frame_time=None
         pending=None;request_due=0.;arrived_at=None;aligned_frames=0;search_started=None
+        advance_until=None;advance_pwm=0
         mode='MANUAL' if args.test_motors else 'PAUSE'
         message='B posisi ambil | 1 autonomous | 2 manual'
-        keys=DirectionKeys()
+        keys=ManualKeys()
         speed,turn=args.speed,args.turn
         print('1=autonomous | 2=manual (W/A/S/D, E=ambil) | B=posisi ambil')
-        print('[ / ]=PWM turun/naik | I/K=lift | J/L=rahang | U/O=lengan')
+        print('[ / ]=PWM turun/naik | Tahan I/K=lift | J/L=rahang | U/O=lengan')
         print('G=rekam acuan stop | R=sama dengan 1')
         print('C=kalibrasi | P=simpan HSV | SPACE/X=stop | Q=keluar')
         while True:
@@ -455,31 +480,42 @@ def main():
             fresh=fresh and now-item[1]<.20 if item else False
             if not fresh:
                 target=previous=None;stable=0
-                if armed or arrived_at is not None:
-                    armed=False;arrived_at=None
+                if armed or arrived_at is not None or advance_until is not None:
+                    armed=False;arrived_at=None;advance_until=None
                     message='KAMERA TERPUTUS - tekan 1 untuk mulai lagi'
                     if link: link.send()
             left=right=0
-            manual=keys.drive(now,speed,turn) if mode=='MANUAL' and not calibrating else (0,0)
+            if mode=='MANUAL' and not calibrating:
+                manual,lift=keys.motion(now,speed,turn)
+            else:
+                manual,lift=(0,0),None
             error=link.poll(now) if link else None
             if error:
-                armed=False;pending=None;arrived_at=None;keys.require_release()
+                armed=False;pending=None;arrived_at=None;advance_until=None;keys.require_release()
                 message='REMOTE RESET/ERROR - periksa terminal';print(error)
                 link.send()
-            elif link and (armed or arrived_at is not None or pending or any(manual)) and not link.online(now):
-                armed=False;pending=None;arrived_at=None;keys.require_release()
+            elif link and not link.online(now) and (
+                    armed or arrived_at is not None or advance_until is not None or
+                    pending or any(manual) or lift):
+                armed=False;pending=None;arrived_at=None;advance_until=None;keys.require_release()
                 message='RADIO PUTUS - cek posisi gripper'
                 print(message);link.send()
             elif pending:
                 request_id,result,gripper_ready=link.feedback
                 kind=pending[0]
-                if request_id==pending[1] and result==DONE:
+                if kind in ('I','K') and lift!=kind:
+                    pending=None;message='LIFT BERHENTI'
+                    if any(manual): keys.require_release()
+                    link.send()
+                elif request_id==pending[1] and result==DONE:
                     if kind in ('B','P') and not gripper_ready:
                         message='GRIPPER BELUM SIAP - cek posisi lalu B'
                     elif kind=='B':
                         message='GRIPPER SIAP'
                     elif kind=='P':
                         message='PICKUP DONE - tekan 1 untuk balok berikutnya'
+                    elif kind in ('I','K'):
+                        message='BATAS LIFT 3,75 DETIK - lepas tombol'
                     else:
                         message='GERAK GRIPPER SELESAI'
                         if not gripper_ready: message+=' - cek posisi sebelum B'
@@ -491,6 +527,17 @@ def main():
                     print(message);link.send()
                 elif request_id==pending[1] and result==RUNNING:
                     message='PICKUP BERJALAN - roda berhenti' if kind=='P' else 'GRIPPER BERGERAK - roda berhenti'
+            elif advance_until is not None:
+                if now>=advance_until:
+                    advance_until=None
+                    if link:
+                        link.send()
+                        pending=('P',link.new_request());request_due=now+40
+                        message='RODA BERHENTI - minta pickup'
+                    else:
+                        message='DRY RUN - maju selesai, siap pickup'
+                else:
+                    left=right=advance_pwm
             elif arrived_at is not None:
                 if now-arrived_at>=ALIGN_TIMEOUT:
                     arrived_at=None
@@ -498,20 +545,18 @@ def main():
                     print(message)
                 elif new_frame and fresh and item[1]>=arrived_at+WHEEL_SETTLE:
                     h,w=frame.shape[:2]
-                    if target and stable>=3:
-                        cx,_,area=bbox_geometry(target)
-                        aligned=(abs(cx/w-stop['aim_x'])<=PICKUP_ALIGN_X and
-                                 area/(w*h)>=stop['area_fraction'])
-                    else:
-                        aligned=False
+                    aligned=(target is not None and stable>=3 and
+                             in_pickup_zone(pickup_metrics(target,w,h,stop),stop))
                     aligned_frames=aligned_frames+1 if aligned else 0
                     if aligned_frames>=3:
                         arrived_at=None
+                        advance_until=now+PICKUP_ADVANCE_SECONDS
+                        advance_pwm=max(1,round(speed*NEAR_SPEED_FACTOR))
+                        left=right=advance_pwm
+                        message='MAJU 0,5 DETIK SEBELUM JEPIT'
                         if link:
-                            pending=('P',link.new_request());request_due=now+40
-                            message='BALOK SEJAJAR - minta pickup'
-                        else:
-                            message='DRY RUN - posisi pickup sesuai'
+                            link.send(left,right)
+                            last_send=now
             elif armed and stop and fresh and frame is not None:
                 if target is None or stable < 3:
                     if search_started is None: search_started=now
@@ -533,7 +578,16 @@ def main():
                     if message=='ARRIVED':
                         armed=False;arrived_at=now;aligned_frames=0
                         if link: link.send()
-                        message='ARRIVED - roda berhenti, cek posisi balok'
+                        message='ARRIVED - verifikasi zona jepit'
+                    elif message=='OVERSHOT':
+                        armed=False
+                        if link: link.send()
+                        message='LEWAT ZONA JEPIT - cek jarak, tekan 2'
+            elif lift:
+                message='LIFT NAIK' if lift=='I' else 'LIFT TURUN'
+                if link:
+                    link.send()
+                    pending=(lift,link.new_request());request_due=now+6
             elif any(manual):
                 left,right=manual;message='MANUAL - arah roda'
             # Send from main vision loop only: a hung loop cannot renew commands.
@@ -543,16 +597,26 @@ def main():
                 last_send=now
             if frame is not None and fresh:
                 view=frame.copy()
+                height,width=view.shape[:2]
+                if stop:
+                    aim_x,aim_bottom=stop['aim_x'],stop['aim_bottom']
+                    x_min=max(0,round((aim_x-PICKUP_ALIGN_X)*width))
+                    x_max=min(width-1,round((aim_x+PICKUP_ALIGN_X)*width))
+                    y_min=max(0,round((aim_bottom-PICKUP_ALIGN_Y)*height))
+                    y_max=min(height-1,round((aim_bottom+PICKUP_ALIGN_Y)*height))
+                    cv2.rectangle(view,(x_min,y_min),(x_max,y_max),(255,255,0),1)
+                    cv2.putText(view,'ZONA JEPIT',(x_min,max(10,y_min-4)),
+                                cv2.FONT_HERSHEY_SIMPLEX,.32,(255,255,0),1)
                 if target:
                     x,y,w,h=target['bbox'];cv2.rectangle(view,(x,y),(x+w-1,y+h-1),(0,255,0),2)
-                    cx,cy,box_area=bbox_geometry(target)
-                    cv2.drawMarker(view,(round(cx),round(cy)),(0,255,255),cv2.MARKER_CROSS,12,2)
-                    aim=stop['aim_x'] if stop else .5
-                    cv2.line(view,(round(aim*view.shape[1]),round(cy)),(round(cx),round(cy)),(0,255,255),1)
-                    detail=f'BOX {w}x{h} err={cx/view.shape[1]-aim:+.3f}'
-                    cv2.putText(view,detail,(5,view.shape[0]-8),cv2.FONT_HERSHEY_SIMPLEX,.36,(255,255,255),1)
-                if stop:
-                    x=round(stop['aim_x']*view.shape[1]);cv2.line(view,(x,0),(x,view.shape[0]-1),(255,255,0),1)
+                    cx,_,_=bbox_geometry(target)
+                    cv2.drawMarker(view,(round(cx),min(height-1,y+h)),(0,255,255),
+                                   cv2.MARKER_CROSS,12,2)
+                    detail=f'BOX {w}x{h}'
+                    if stop:
+                        error_x,error_y,area=pickup_metrics(target,width,height,stop)
+                        detail=f'X {error_x:+.2f} Y {error_y:+.2f} luas {area:.3f}/{stop["area_fraction"]:.3f}'
+                    cv2.putText(view,detail,(5,height-8),cv2.FONT_HERSHEY_SIMPLEX,.36,(255,255,255),1)
             else: view=np.zeros((240,320,3),np.uint8)
             status='PICKUP' if pending and pending[0]=='P' else mode
             label=('DRY ' if args.dry_run else '')+status+f' {args.color} L={left} R={right}'
@@ -569,11 +633,11 @@ def main():
             keys.feed(key,time.monotonic())
             if key in (ord('q'),27) or cv2.getWindowProperty(WINDOW,cv2.WND_PROP_VISIBLE)<1: break
             if key in (32,ord('x')):
-                armed=False;pending=None;arrived_at=None;message='BERHENTI'
+                armed=False;pending=None;arrived_at=None;advance_until=None;message='BERHENTI'
                 keys.require_release()
                 if link: link.send()
             elif key==ord('2'):
-                armed=False;pending=None;arrived_at=None
+                armed=False;pending=None;arrived_at=None;advance_until=None
                 keys.require_release()
                 mode='MANUAL';message='MANUAL - W/A/S/D, E ambil'
                 if link: link.send()
@@ -581,10 +645,10 @@ def main():
                 if pending and pending[0]=='B':
                     message='Tunggu GRIPPER SIAP, lalu tekan 1'
                     continue
-                if mode=='AUTO' and (armed or pending or arrived_at is not None):
+                if mode=='AUTO' and (armed or pending or arrived_at is not None or advance_until is not None):
                     continue
                 interrupted_gripper=pending is not None
-                mode='AUTO';pending=None;arrived_at=None;search_started=None
+                mode='AUTO';pending=None;arrived_at=None;advance_until=None;search_started=None
                 keys.require_release()
                 if link: link.send()
                 if interrupted_gripper:
@@ -602,7 +666,7 @@ def main():
                 else:
                     armed=True;message='AUTO - cari kotak'
             elif key==ord('b'):
-                if pending or armed or calibrating or arrived_at is not None or any(manual):
+                if pending or armed or calibrating or arrived_at is not None or advance_until is not None or any(manual) or lift:
                     print('Hentikan gerakan sebelum konfirmasi posisi ambil.')
                 elif link and link.online(now):
                     pending=('B',link.new_request());request_due=now+8
@@ -615,15 +679,17 @@ def main():
                 step=10 if key==ord(']') else -10
                 speed=max(1,min(255,speed+step));turn=max(1,min(255,turn+step))
                 print(f'PWM maju {speed} | putar {turn}')
-            elif pending or arrived_at is not None:
+            elif pending or arrived_at is not None or advance_until is not None:
                 continue
             elif key==ord('g') and not armed and not any(manual):
                 if fresh and target and stable>=3:
-                    cx,cy,box_area=bbox_geometry(target)
-                    stop={'color':args.color,'metric':'bbox_v1','aim_x':cx/frame.shape[1],
-                          'area_fraction':.85*box_area/(frame.shape[0]*frame.shape[1])}
+                    cx,_,box_area=bbox_geometry(target)
+                    _,y,_,h=target['bbox']
+                    height,width=frame.shape[:2]
+                    stop={'color':args.color,'metric':STOP_METRIC,'aim_x':cx/width,
+                          'aim_bottom':(y+h)/height,'area_fraction':.85*box_area/(height*width)}
                     args.stop_config.write_text(json.dumps(stop,indent=2)+'\n')
-                    message='Posisi stop tersimpan';print(message,stop)
+                    message='Zona jepit tersimpan';print(message,stop)
                 else: message='Perlu target stabil untuk G'
             elif key==ord('c'):
                 armed=False

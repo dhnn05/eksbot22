@@ -1,6 +1,7 @@
 {
-  "color": "biru",
-  "metric": "bbox_v1",
-  "aim_x": 0.540625,
-  "area_fraction": 0.45831380208333333
+  "color": "merah",
+  "metric": "bbox_v2",
+  "aim_x": 0.575,
+  "aim_bottom": 1.0,
+  "area_fraction": 0.008466796875
 }
