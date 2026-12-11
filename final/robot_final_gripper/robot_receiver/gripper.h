@@ -159,7 +159,10 @@ void updatePickup() {
   switch(pickupState) {
     case IDLE:break;
     case CLOSE_GRIP:
-      if(!busy(GRIP)){liftTimed(1,PICK_UP_MS);pickupState=RAISE_PICK;Serial.println("STEP: naik membawa balok.");}
+      if(!busy(GRIP)){
+        liftTimed(1,PICK_UP_MS);pickupState=RAISE_PICK;
+        Serial.printf("STEP: naik membawa balok (%lu ms).\n",(unsigned long)PICK_UP_MS);
+      }
       break;
     case RAISE_PICK:
       if(!lifting){preset(ARM,true);pickupState=ROTATE_BACK;Serial.println("STEP: putar ke storage; visi gerak harus dijeda.");}

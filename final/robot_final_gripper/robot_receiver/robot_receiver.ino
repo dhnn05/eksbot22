@@ -13,9 +13,10 @@
 const uint8_t CHANNEL=1;
 // Original W used IN1/IN3 LOW and IN2/IN4 HIGH. Keep that polarity.
 // Change ONLY the affected sign if a physical wheel runs backward.
-const int LEFT_POLARITY=1, RIGHT_POLARITY=-1;
+const int LEFT_POLARITY=-1, RIGHT_POLARITY=-1;
 const int MAX_PWM=255;
 const uint32_t TIMEOUT_MS=300, WHEEL_SETTLE_MS=250, STATUS_INTERVAL_MS=100;
+const uint32_t MANUAL_LIFT_LIMIT_MS=3750;
 portMUX_TYPE guard=portMUX_INITIALIZER_UNLOCKED;
 Packet command={}; uint32_t receivedAt=0; bool haveCommand=false;
 uint8_t senderMac[6]={}; bool senderBound=false;
@@ -62,8 +63,8 @@ bool startAction(Action action) {
   switch(action){
     case PREPARE:return gripper::confirmPickupPosition();
     case PICKUP:return gripper::startPickup();
-    case LIFT_UP:gripper::liftTimed(1,200);return true;
-    case LIFT_DOWN:gripper::liftTimed(-1,200);return true;
+    case LIFT_UP:gripper::liftTimed(1,MANUAL_LIFT_LIMIT_MS);return true;
+    case LIFT_DOWN:gripper::liftTimed(-1,MANUAL_LIFT_LIMIT_MS);return true;
     case GRIP_CLOSE:gripper::preset(gripper::GRIP,true);return true;
     case GRIP_OPEN:gripper::preset(gripper::GRIP,false);return true;
     case ARM_TO_FRONT:gripper::preset(gripper::ARM,false);return true;
@@ -102,7 +103,7 @@ void setup() {
   }
   if(esp_now_register_recv_cb(onReceive)!=ESP_OK) {Serial.println("ERR CALLBACK");return;}
   Serial.print("Robot MAC: ");Serial.println(WiFi.macAddress());
-  Serial.println("FOLLOW_V3 siap. Pastikan posisi ambil, lalu tekan B di Python.");
+  Serial.println("FOLLOW_V4 siap. Pastikan posisi ambil, lalu tekan B di Python.");
   ready=true;
 }
 void loop() {
@@ -118,7 +119,8 @@ void loop() {
   bool interrupted=result==RUNNING &&
     (!fresh || p.session!=activeSession || p.action!=activeAction || p.request!=lastRequest);
   if(interrupted){
-    gripper::abortPickup();
+    if(activeAction==LIFT_UP || activeAction==LIFT_DOWN)gripper::stopLift();
+    else gripper::abortPickup();
     result=ABORTED;
   }
   if(valid && activeSession!=p.session){

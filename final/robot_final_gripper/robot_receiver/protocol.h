@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-const uint32_t MAGIC=0x52425433;
+const uint32_t MAGIC=0x52425434;
 enum Action : uint8_t { DRIVE, PREPARE, PICKUP, LIFT_UP, LIFT_DOWN,
   GRIP_CLOSE, GRIP_OPEN, ARM_TO_FRONT, ARM_TO_BACK };
 enum Result : uint8_t { NO_RESULT, RUNNING, DONE, REJECTED, ABORTED };
@@ -17,4 +17,4 @@ struct __attribute__((packed)) StatusPacket {
   uint8_t result, ready;
 };
 
-static_assert(sizeof(Packet)==21 && sizeof(StatusPacket)==14,"FOLLOW_V3 packet sizes");
+static_assert(sizeof(Packet)==21 && sizeof(StatusPacket)==14,"FOLLOW_V4 packet sizes");

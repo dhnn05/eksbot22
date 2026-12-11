@@ -11,7 +11,7 @@ Gunakan paket board **Arduino-ESP32 3.x**. Unggah kedua sketch dari folder masin
 | robot_receiver | ESP32 di robot yang mengendalikan roda, lift, dan servo |
 | remote_sender | ESP32 transmitter yang terhubung USB ke laptop |
 
-Unggah kedua sketch dari paket ini untuk menggunakan **FOLLOW_V3** di kanal ESP-NOW **1**. Jika board robot diganti, ambil alamat **Robot MAC** dari Serial Monitor receiver dan perbarui array robotMac di transmitter. ESP32-CAM menggunakan firmware stream yang sudah terpasang.
+Unggah kedua sketch dari paket ini untuk menggunakan **FOLLOW_V4** di kanal ESP-NOW **1**. Jika board robot diganti, ambil alamat **Robot MAC** dari Serial Monitor receiver dan perbarui array robotMac di transmitter. ESP32-CAM menggunakan firmware stream yang sudah terpasang.
 
 | Bagian pada ESP32 robot | GPIO |
 | --- | --- |
@@ -22,7 +22,7 @@ Unggah kedua sketch dari paket ini untuk menggunakan **FOLLOW_V3** di kanal ESP-
 
 ## Jalankan dari laptop
 
-Biarkan kedua berkas JSON berada satu folder dengan Python. Kalibrasi posisi berhenti bawaan berlaku untuk **biru**.
+Biarkan kedua berkas JSON berada satu folder dengan Python. Rekam zona jepit untuk warna yang sedang dipakai dengan **G**. Acuan lama perlu direkam ulang karena versi ini menyimpan tinggi tepi bawah bounding box.
 
 ~~~powershell
 py -m pip install opencv-python numpy pyserial
@@ -32,8 +32,8 @@ py robot_bbox_fixed.py --port COM7 --color biru --speed 178 --turn 140
 Jika alamat kamera berubah, tambahkan opsi misalnya **--url http://192.168.0.167/stream**. Gunakan **--dry-run** untuk melihat keputusan kamera tanpa menghubungkan motor melalui USB. Tutup Serial Monitor transmitter sebelum membuka COM7 dari Python.
 
 1. Setelah menyala, pastikan lift berada di posisi ambil dan lengan menghadap depan. Tekan **B** pada jendela **Follow warna** untuk membuka rahang dan mengonfirmasi posisi. Tunggu **GRIPPER SIAP**.
-2. Jika posisi kamera atau gripper berubah, letakkan balok di posisi yang bisa dijepit dan tekan **G** saat robot diam untuk merekam ulang acuan. Gunakan **C** dan **P** untuk mengatur serta menyimpan batas HSV.
-3. Tekan **1** pada jendela **Follow warna** untuk mulai autonomous. Jika balok belum terlihat, robot berputar di tempat secara bertahap hingga 10 detik. Gunakan pencarian di area dengan ruang putar yang cukup. Setelah mendekat, robot berhenti dan mengecek posisi balok pada tiga frame baru sebelum menjepit. Setelah **PICKUP DONE**, tekan **1** lagi untuk balok berikutnya.
+2. Saat robot diam, letakkan balok tepat di antara rahang pada posisi yang bisa dijepit. Tunggu bounding box stabil lalu tekan **G**. Perekaman ini dibutuhkan saat pertama memakai versi ini, setelah mengganti warna target, atau setelah mengubah posisi kamera atau gripper. Gunakan **C** dan **P** untuk mengatur serta menyimpan batas HSV.
+3. Tekan **1** pada jendela **Follow warna** untuk mulai autonomous. Jika balok belum terlihat, robot berputar di tempat secara bertahap hingga 10 detik. Gunakan pencarian di area dengan ruang putar yang cukup. Robot menampilkan **ARRIVED** saat penanda tepi bawah kotak masuk **ZONA JEPIT** dan luasnya memenuhi acuan. Roda berhenti untuk verifikasi selama tiga frame baru, lalu robot maju lurus selama **0,5 detik** dengan PWM pendekatan (65% PWM maju). Roda berhenti kembali sebelum gripper menjepit. Jika balok melewati zona sebelum terverifikasi, robot berhenti untuk dikoreksi di mode manual. Setelah **PICKUP DONE**, tekan **1** lagi untuk balok berikutnya.
 4. Tekan **2** untuk beralih ke manual. Robot berhenti dan membatalkan pickup yang sedang berjalan. Di Windows, tahan **W/S** untuk maju/mundur dan **A/D** untuk putar kiri/kanan. Gabungkan **W/S** dengan **A/D** untuk belok melengkung. Kontrol tahan tombol di Windows aktif selama jendela **Follow warna** punya fokus. Di platform lain, status arah mengikuti pengulangan tombol dari OpenCV. Tekan **E** untuk menjalankan satu siklus pickup setelah kamu sejajarkan balok dengan gripper.
 5. **Space** atau **X** menghentikan roda dan membatalkan pickup. **Q** keluar. Jika pickup terhenti di tengah siklus, periksa dan kembalikan posisi lift serta lengan sebelum menekan **B** lagi.
 
@@ -43,11 +43,11 @@ Gunakan **[** untuk menurunkan dan **]** untuk menaikkan PWM maju dan putar masi
 
 | Tombol di mode manual | Gerakan |
 | --- | --- |
-| I / K | Lift naik / turun satu pulsa 200 ms |
+| Tahan I / K | Lift naik / turun. Lepas untuk berhenti. Maksimum 3,75 detik per tahan. |
 | J / L | Jepit **G180** / buka **G90** |
 | U / O | Putar lengan ke depan **A0** / ke belakang **A180** |
 
-Roda berhenti sebelum komponen bergerak. Tekan **B** lagi setelah mengembalikan lift ke posisi ambil dan lengan ke depan. Pastikan lift memberi ruang sebelum memutar lengan.
+Roda berhenti sebelum komponen bergerak. Di Windows, tahan tombol saat jendela **Follow warna** aktif. Lepas tombol sebelum lift mencapai ujung mekanis karena posisi lift dihitung dengan timer. Tekan **B** lagi setelah mengembalikan lift ke posisi ambil dan lengan ke depan. Pastikan lift memberi ruang sebelum memutar lengan.
 
 Untuk pemulihan manual, USB pada ESP32 robot menerima perintah seperti **STATUS**, **STOP**, **NAIK 300**, **TURUN 300**, **DEPAN**, dan **BUKA** pada **115200 baud**. Putar lengan saat lift berada cukup tinggi untuk memberi ruang gerak.
 

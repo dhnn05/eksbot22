@@ -31,7 +31,7 @@ void receiveStatus(const esp_now_recv_info_t* info,const uint8_t* data,int len) 
 void handleLine() {
   if(!strcmp(line,"HELLO")){
     transmit(DRIVE,0,0,0);
-    Serial.println("READY FOLLOW_V3");
+    Serial.println("READY FOLLOW_V4");
     return;
   }
   int left=0,right=0; char extra;
@@ -63,7 +63,7 @@ void setup() {
   sessionId=esp_random();
   if(esp_now_register_recv_cb(receiveStatus)!=ESP_OK){Serial.println("ERR CALLBACK");return;}
   ready=true;transmit(DRIVE,0,0,0);
-  Serial.println("READY FOLLOW_V3");
+  Serial.println("READY FOLLOW_V4");
 }
 
 void loop() {
