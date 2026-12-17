@@ -1,0 +1,27 @@
+AutoStack V9 untuk laptop dengan receiver FOLLOW_V7 yang sudah berfungsi
+
+Gunakan firmware receiver dan transmitter yang sudah teruji bersama robot. Jika firmware tersebut masih terpasang, tidak perlu upload ulang. Paket ini hanya untuk laptop. Paket ini tidak mengubah kondisi pin ESP32 saat boot.
+
+Jika lift bergerak sendiri saat dinyalakan, putus daya motor dan jangan mulai misi. Dengan suplai motor tetap terputus, periksa receiver lewat USB pada 115200 baud. Tunggu FOLLOW_V7 siap dan kirim STATUS dengan akhiran Newline. Catat output boot serta PickupState dan lift. Nilai lift=0 hanya menunjukkan status perangkat lunak.
+
+Ekstrak di folder baru. Untuk memakai setelan lama mulai_estimasi.py, salin folder preset_estimasi dari instalasi yang biasa digunakan. Untuk program utama langsung, gunakan JSON odometri, arena, dan HSV yang telah dikalibrasi. Jangan menimpa kalibrasi lama dengan contoh di paket ini.
+
+Di PowerShell dari folder hasil ekstraksi, gunakan Python 3.12.
+py -m pip install -r requirements.txt
+
+Uji tanpa menghubungi robot
+py uji_simulasi.py
+py uji_misi.py
+py uji_tilt.py
+
+Contoh setelah kondisi startup normal dan perangkat siap. Sesuaikan COM, warna dan alamat kamera.
+py mulai_estimasi.py --port COM7 --color merah --url http://192.168.0.167/stream
+
+2 manual, Z rekam base, Y rekam gerbang, H pulang GMPC dari manual. Pastikan lintasan kosong dan odometri sudah benar. Tombol H memakai encoder tanpa deteksi rintangan.
+M tutup, N buka. T turun ke 2000 us, F naik ke 1500 us. G rekam ulang zona. B konfirmasi posisi bawah dan lengan depan, 1 mulai otomatis. Spasi atau X menghentikan perintah dari laptop. Q keluar.
+
+Kamera tetap saat AUTO
+Setelah boot, tekan 2. Tekan T bertahap hingga KAM 2000 us dan cek secara visual posisi bawah. Tunggu stabil. Tekan Z di base, tutup pintu dengan M bila perlu, posisikan lengan di depan dan lift di bawah, tekan B lalu tunggu siap. Tekan 1. AUTO tidak mengirim perintah tilt. Setelah penyimpanan, kamera tetap di bawah. T dan F hanya untuk pengaturan manual.
+Kotak sian luar adalah acuan ukuran balok dari foto. Pusatnya (50,5%, 82,3%) dari kiri atas. Lebar 14,4% dan tinggi 16,2% dari gambar. Kotak kecil di dalamnya menandai toleransi pusat. Program memeriksa tepi bawah, lebar, tinggi dan luas juga. Untuk mengganti posisi, letakkan satu balok di posisi sebelum INSERT dan tekan G saat diam, KAM 2000 us. Preset baru disimpan per warna di zona_v9_<warna>.json. Zona V8 diabaikan.
+Setelah posisi stabil, robot berhenti untuk verifikasi tiga frame, maju 1,00 detik pada 65% PWM maju, stop lalu pickup. Waktu maju diatur oleh PICKUP_ADVANCE_SECONDS di robot_bbox_fixed.py. Waktu dan jarak fisik bergantung pada kondisi robot dan komunikasi.
+Sesudah tiga siklus, GMPC kembali otomatis. Untuk pulang lebih awal, tekan 2 saat mekanisme diam, lepas tombol gerak, tunggu roda berhenti, lalu H. Jangan tekan Z di tengah arena.

@@ -1,0 +1,10 @@
+{
+  "left_diameter_m": 0.068,
+  "right_diameter_m": 0.068,
+  "wheelbase_m": 0.22,
+  "left_ticks_per_rev": 2000,
+  "right_ticks_per_rev": 2000,
+  "measured_pwm": 140,
+  "left_ticks_per_second_at_pwm": 2000,
+  "right_ticks_per_second_at_pwm": 2000
+}

@@ -1,0 +1,11 @@
+{
+  "gate_distance_m": {
+    "merah": 0.45,
+    "hijau": 0.45,
+    "biru": 0.45
+  },
+  "gate_width_m": 0.45,
+  "robot_width_m": null,
+  "approach_m": 0.4,
+  "auto_exit": true
+}
