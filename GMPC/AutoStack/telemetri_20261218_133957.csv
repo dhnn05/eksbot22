@@ -1,0 +1,1 @@
+board_ms,boot_id,epoch,left_ticks,right_ticks,laptop_monotonic_s,cam_us,door_us,grip_us,arm_us,pwm_l,pwm_r,pickup,lift,left_tps,right_tps,x_m,y_m,yaw_rad,base,mode,cycles,route,target_l_tps,target_r_tps,ready,request,result

@@ -1,0 +1,10 @@
+{
+  "color": "hijau",
+  "cam_us": 2000,
+  "metric": "fixed_bottom_v9",
+  "aim_x": 0.505,
+  "aim_y": 0.823,
+  "box_w": 0.144,
+  "box_h": 0.162,
+  "area_fraction": 0.023
+}

@@ -47,7 +47,7 @@ import serial
 from navigation import Calibration, Odometry, GateRoute, Arena, signed_delta
 from dashboard import Dashboard
 
-ESP_IP = "192.168.1.131"
+ESP_IP = "192.168.0.167"
 SERIAL_PORT = "COM7"
 TARGET_COLOR = "biru"
 STREAM_URL = f"http://{ESP_IP}/stream"
@@ -62,7 +62,8 @@ SLIDERS = ["H min", "H max", "S min", "S max", "V min", "V max"]
 RADIO_TIMEOUT = .8
 WHEEL_SETTLE = .30
 ZONE_MIN_FRACTION = .01
-PICKUP_ADVANCE_SECONDS = 0.50
+PICKUP_ADVANCE_SECONDS = 1.00
+AUTO_PWM_BOOST = 40
 NEAR_SPEED_FACTOR = .65
 PICKUP_ALIGN_X = .035
 STOP_METRIC = 'fixed_bottom_v9'
@@ -619,6 +620,8 @@ def main():
                     if link: link.send()
             left=right=0
             velocity=None
+            auto_speed=min(255,speed+AUTO_PWM_BOOST)
+            auto_turn=min(255,turn+AUTO_PWM_BOOST)
             if not armed or not fresh or stable<3 or calibrating:
                 pd.reset()
             if mode=='MANUAL' and not calibrating:
@@ -787,7 +790,7 @@ def main():
                         message='Gripper belum siap - cek mekanisme dan B'
                     else:
                         advance_until=now+PICKUP_ADVANCE_SECONDS
-                        advance_pwm=max(1,round(speed*NEAR_SPEED_FACTOR))
+                        advance_pwm=max(1,round(auto_speed*NEAR_SPEED_FACTOR))
                         left=right=advance_pwm
                         message=f'INSERT - maju {PICKUP_ADVANCE_SECONDS:.2f} detik'
                         if link:
@@ -806,10 +809,10 @@ def main():
                     else:
                         message='MENCARI KOTAK'
                         if elapsed%(SEARCH_TURN_TIME+WHEEL_SETTLE)<SEARCH_TURN_TIME:
-                            left,right=turn,-turn
+                            left,right=auto_turn,-auto_turn
                 else:
                     search_started=None
-                    left,right,message=decide(target,w,h,stop,speed,turn,stable,pd,item[1])
+                    left,right,message=decide(target,w,h,stop,auto_speed,auto_turn,stable,pd,item[1])
                     if message=='OVERSHOT':
                         armed=False
                         if link: link.send()
@@ -857,7 +860,8 @@ def main():
             label=('DRY ' if args.dry_run else '')+status+f' {args.color} L={left} R={right}'
             cv2.putText(view,label,(5,15),cv2.FONT_HERSHEY_SIMPLEX,.38,(255,255,255),1)
             cv2.putText(view,message,(5,33),cv2.FONT_HERSHEY_SIMPLEX,.32,(255,255,255),1)
-            cv2.putText(view,f'PWM maju {speed} | putar {turn}  [ / ]',(5,50),
+            shown_speed,shown_turn=(auto_speed,auto_turn) if armed or advance_until is not None else (speed,turn)
+            cv2.putText(view,f'PWM maju {shown_speed} | putar {shown_turn}  [ / ]',(5,50),
                         cv2.FONT_HERSHEY_SIMPLEX,.36,(255,255,255),1)
             if link:
                 enc_l=link.ticks[0]-link.tick_zero[0];enc_r=link.ticks[1]-link.tick_zero[1]

@@ -1,15 +1,17 @@
-AutoStack V13 | Kamera tetap selama AUTO
+AutoStack V14 | Kamera tetap selama AUTO
 
 Pemasangan
 1. Simpan salinan program lama. Ekstrak ZIP ke folder baru. Salin folder preset_estimasi lama agar setelan odometri, arena, HSV dan zona_v9_<warna>.json tetap terbaca.
-2. Jika receiver sudah V12, lewati langkah ini. Untuk versi sebelumnya, putus daya motor dan servo selama upload dan buka robot_receiver/robot_receiver.ino di Arduino IDE (ESP32 Dev Module, Arduino-ESP32 3.x). Upload ke ESP32 receiver robot. Jika memakai sketch FOLLOW_V7 lokal yang telah disesuaikan, cukup ganti gripper.h di salinan folder receiver yang sudah berfungsi dengan gripper.h paket ini lalu kompilasi dan upload kembali. Gunakan juga robot_bbox_fixed.py V13 agar H mengenali pulsa tertutup. Tombol I dan K tetap dibatasi 3,75 detik. Pertahankan transmitter dan ESP32-CAM lama.
+2. Termasuk pengguna V12 dan V13, putus daya motor dan servo selama upload dan buka robot_receiver/robot_receiver.ino di Arduino IDE (ESP32 Dev Module, Arduino-ESP32 3.x). Upload ke ESP32 receiver robot. Jika memakai sketch FOLLOW_V7 lokal yang telah disesuaikan, cukup ganti gripper.h di salinan folder receiver yang sudah berfungsi dengan gripper.h paket ini lalu kompilasi dan upload kembali. Gunakan juga robot_bbox_fixed.py V14 agar H mengenali pulsa tertutup. Tombol I dan K tetap dibatasi 3,75 detik. Pertahankan transmitter dan ESP32-CAM lama.
 3. Periksa saat boot bahwa lift diam sebelum pengujian. Uji awal tanpa beban. Jauhkan tangan dari mekanisme. Bila bergerak sendiri putus daya motor.
 4. Buka PowerShell di folder program. Sesuaikan COM dan alamat kamera.
 py -m pip install -r requirements.txt
 py mulai_estimasi.py --port COM7 --color merah --url http://192.168.0.167/stream
 
 PD arah saat mendekati balok
-Jika sudah menggunakan V12, cukup ganti robot_bbox_fixed.py di folder laptop lama. Preset tetap terbaca.
+Untuk V13, ganti robot_bbox_fixed.py dan unggah ulang receiver dengan gripper.h baru.
+AUTO_PWM_BOOST menambah 10 PWM untuk pencarian dan pendekatan (188 maju, 150 putar, 122 dekat dan INSERT). Manual dan GMPC tetap.
+Saat pickup otomatis atau E, langkah tutup rahang 20 us per 20 ms. Buka tetap 10 us. Uji lift tanpa beban dan hentikan jika mentok sebelum 5 detik.
 py mulai_estimasi.py --port COM7 --color merah --kp 2.5 --kd 0.12
 P mengarahkan robot ke tengah zona. D merespons perubahan posisi horizontal tiap frame. Tanpa integral. Nilai awal perlu diuji pada robot. Jika koreksi lambat, naikkan Kp sedikit. Jika berbelok bolak-balik, coba Kp 2.0. Jika roda tersentak karena deteksi bergetar, coba Kd 0.06. Ubah satu nilai per uji. Kd 0 menonaktifkan D.
 Saat target jauh menyamping, robot tetap berputar di tempat sampai cukup sejajar. Saat maju, status APPROACH PD muncul. Riwayat D dihapus ketika kehilangan target atau berputar di tempat. INSERT, manual dan pulang GMPC tidak menggunakan PD ini.
@@ -20,10 +22,10 @@ Untuk AUTO tekan F bertahap sampai 2000 us. Tekan Z di base. Periksa posisi lift
 
 Pengambilan
 Setiap frame baru dicek pada kotak sian. Satu area warna target yang tersambung minimal 1% zona (minimal 9 piksel sesudah pemrosesan HSV) memicu INSERT pada frame itu juga. Tidak ada verifikasi 3 frame sebelum INSERT. Pada 320 x 240 ukuran zona bawaan 46 x 38 piksel dan ambang 18 piksel. Warna serupa termasuk base dapat ikut memicu. Setel HSV dengan C dan simpan dengan P.
-Robot maju 0,50 detik dengan 65% PWM maju, berhenti dan mengirim permintaan pickup di iterasi yang sama. Receiver mempertahankan waktu tunggu roda 250 ms sebelum memulai jepit. Durasi aktual dipengaruhi latensi. Jika video putus atau sudut berubah saat INSERT, robot membatalkan pickup.
-Rahang menjepit, lift naik 4,25 detik, lengan ke belakang, rahang membuka untuk melepas, lengan kembali ke depan, lift turun 4,25 detik, perintah buka diulang di bawah. Rahang tetap terbuka sejak pelepasan. Setelah siklus pertama dan kedua, tunggu zona bersih sebelum mencari lagi. Setelah tiga siklus, robot pulang otomatis. Tombol E manual langsung meminta siklus gripper tanpa maju.
+Robot maju 1 detik dengan 65% PWM maju, berhenti dan mengirim permintaan pickup di iterasi yang sama. Receiver mempertahankan waktu tunggu roda 250 ms sebelum memulai jepit. Durasi aktual dipengaruhi latensi. Jika video putus atau sudut berubah saat INSERT, robot membatalkan pickup.
+Rahang menjepit, lift naik 5 detik, lengan ke belakang, rahang membuka untuk melepas, lengan kembali ke depan, lift turun 5 detik, perintah buka diulang di bawah. Rahang tetap terbuka sejak pelepasan. Setelah siklus pertama dan kedua, tunggu zona bersih sebelum mencari lagi. Setelah tiga siklus, robot pulang otomatis. Tombol E manual langsung meminta siklus gripper tanpa maju.
 Pengaturan di robot_bbox_fixed.py meliputi ZONE_MIN_FRACTION dan PICKUP_ADVANCE_SECONDS.
 Uji simulasi tanpa robot dengan py uji_misi.py, py uji_tilt.py dan py uji_simulasi.py.
 
 Trapdoor V12
-Saat startup, receiver mengirim target tutup pada 165 derajat (2333 us). M menutup dan N membuka pada 0 derajat (500 us). Perintah serial langsung pada receiver mengikuti sudut, D165 tutup dan D0 buka. Tunggu sampai gerakan selesai sebelum B atau H. Periksa posisi fisik karena telemetri hanya menunjukkan pulsa servo. Jika sudah memakai V11, cukup perbarui gripper.h dan upload ulang sketch receiver, serta gunakan program laptop V13. Transmitter dan ESP32-CAM tetap.
+Saat startup, receiver mengirim target tutup pada 165 derajat (2333 us). M menutup dan N membuka pada 0 derajat (500 us). Perintah serial langsung pada receiver mengikuti sudut, D165 tutup dan D0 buka. Tunggu sampai gerakan selesai sebelum B atau H. Periksa posisi fisik karena telemetri hanya menunjukkan pulsa servo. Jika sudah memakai V11, cukup perbarui gripper.h dan upload ulang sketch receiver, serta gunakan program laptop V14. Transmitter dan ESP32-CAM tetap.

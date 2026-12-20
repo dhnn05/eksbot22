@@ -73,6 +73,7 @@ class Sim:
             self.rate=np.array(list(map(int,a[1:3])))*4
             if self.case not in ('home','cancel','encoder_loss','keys','off') and all(self.rate>0):
                 assert self.cam==r.CAM_PICK_US and self.now-self.last_tilt>=r.CAM_SETTLE
+                if self.case in ("edge","mission"): assert a[1:3]==["122","122"]
                 if self.insert is None: self.insert=self.now
             if self.insert is not None and not any(self.rate):
                 self.stop_at=self.now
@@ -94,9 +95,9 @@ class Sim:
                 assert self.cam==r.CAM_PICK_US
                 if self.case!='manual_pick':
                     assert len(self.durations)==len(self.picks)+1
-                    assert .49999<=self.durations[-1]<=.521
+                    assert .99999<=self.durations[-1]<=1.021
                     assert self.now==self.stop_at, "Perintah grip harus dikirim saat STOP"
-                if self.case=='edge': assert self.now<=1.021
+                if self.case=='edge': assert self.now<=1.521
                 self.last=self.now
                 self.picks.append(len(self.moves))
             if k=='N':

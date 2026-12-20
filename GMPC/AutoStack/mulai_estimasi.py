@@ -1,4 +1,4 @@
-"""AutoStack V13 dengan kamera tetap. Jalankan py mulai_estimasi.py --port COM7 --color biru."""
+"""AutoStack V14 dengan kamera tetap. Jalankan py mulai_estimasi.py --port COM7 --color biru."""
 import argparse
 import json
 from pathlib import Path

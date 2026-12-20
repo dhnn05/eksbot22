@@ -40,8 +40,8 @@ const int LIFT_ENA=15, LIFT_IN1=2, LIFT_IN2=5;
 const int LIFT_POLARITY=-1; // Dibalik dari versi sebelumnya (+1).
 const int LIFT_PWM=178;
 const uint32_t MANUAL_LIFT_MS=100;
-const uint32_t PICK_DOWN_MS=4250; // Dari posisi atas ke posisi ambil.
-const uint32_t PICK_UP_MS=4250;   // Dari posisi ambil ke posisi bebas putaran.
+const uint32_t PICK_DOWN_MS=5000; // Dari posisi atas ke posisi ambil.
+const uint32_t PICK_UP_MS=5000;   // Dari posisi ambil ke posisi bebas putaran.
 uint8_t liftState=0;
 bool lifting=false, bottomConfirmed=false;
 uint32_t liftStarted=0,liftDuration=0;
@@ -320,7 +320,8 @@ void update() {
   if(now-lastStep>=20){lastStep=now;
     for(int i=0;i<COUNT;++i)if(axes[i].enabled && axes[i].pulse!=axes[i].target){
       int delta=axes[i].target-axes[i].pulse;
-      axes[i].pulse+=constrain(delta,-10,10);output(i);lastMotion[i]=now;
+      const int step=(i==GRIP && pickupState==CLOSE_GRIP && delta>0)?20:10;
+      axes[i].pulse+=constrain(delta,-step,step);output(i);lastMotion[i]=now;
     }
   }
   updatePickup();
